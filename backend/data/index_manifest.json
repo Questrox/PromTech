@@ -1,7 +1,7 @@
 {
   "alias": "promtech",
-  "collection": "promtech_chunks_20261212_175845",
-  "built_at": "2026-12-12 17:58:46",
+  "collection": "promtech_chunks_20261213_190534",
+  "built_at": "2026-12-13 19:05:35",
   "model": "paraphrase-multilingual-MiniLM-L12-v2",
   "vector_size": 384,
   "chunk_size": 600,

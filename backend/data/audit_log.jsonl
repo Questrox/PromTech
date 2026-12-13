@@ -76,3 +76,5 @@
 {"timestamp": "2026-12-13T15:41:49.795841+00:00", "action": "get_equipment_status", "params": {"equipment_id": "НМ-205"}, "ok": true}
 {"timestamp": "2026-12-13T15:41:50.399145+00:00", "action": "get_equipment_status", "params": {"equipment_id": "П-7"}, "ok": true}
 {"timestamp": "2026-12-13T15:41:51.048608+00:00", "action": "get_equipment_status", "params": {"equipment_id": "ЭЛОУ-АВТ-6"}, "ok": true}
+{"timestamp": "2026-12-13T15:56:18.450094+00:00", "action": "get_equipment_status", "params": {"equipment_id": "PUMP-99"}, "ok": false}
+{"timestamp": "2026-12-13T15:56:25.839072+00:00", "action": "get_equipment_status", "params": {"equipment_id": "НМ-205"}, "ok": true}

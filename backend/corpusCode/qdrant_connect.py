@@ -17,10 +17,11 @@
 
 import sys
 from pathlib import Path
+import os
 
 from qdrant_client import QdrantClient
 
-QDRANT_URL = "http://localhost:6333"
+QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
 DASHBOARD_URL = QDRANT_URL + "/dashboard"
 
 DOCKER_HINT = f"""
