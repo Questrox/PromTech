@@ -16,30 +16,30 @@ app = FastAPI()
 
 _pending_confirm: dict[str, asyncio.Queue] = {}
 _event_queues: dict[str, asyncio.Queue] = {}
-
-
-class ChatRequest(BaseModel):
-    task: str
-
+_histories: dict[str, list] = {}
 
 class ConfirmRequest(BaseModel):
     session_id: str
     approved: bool
 
+class ChatRequest(BaseModel):
+    task: str
+    session_id: str | None = None   # клиент присылает, чтобы продолжить диалог
 
 @app.post("/chat")
 async def chat(req: ChatRequest):
-    session_id = uuid.uuid4().hex[:12]
+    session_id = req.session_id or uuid.uuid4().hex[:12]
     queue: asyncio.Queue = asyncio.Queue()
     _event_queues[session_id] = queue
 
     confirm_queue: asyncio.Queue = asyncio.Queue()
     _pending_confirm[session_id] = confirm_queue
 
+    history = _histories.get(session_id, [])   # ← только читаем здесь
+
     loop = asyncio.get_running_loop()
 
     def confirm_from_web(name: str, args: dict) -> bool:
-        # confirm_request уже отправлен через emit в run_agent
         return asyncio.run_coroutine_threadsafe(
             confirm_queue.get(), loop
         ).result(timeout=300)
@@ -50,17 +50,24 @@ async def chat(req: ChatRequest):
                 queue.put({"type": kind, **payload}), loop
             )
         except RuntimeError:
-            pass  # loop закрыт — сессия уже завершена
+            pass
 
     def run_in_thread():
         try:
             answer, stats = run_agent(
-                req.task, confirm=confirm_from_web, verbose=False, on_event=on_event
+                req.task, confirm=confirm_from_web, verbose=False,
+                on_event=on_event, history=history,
             )
-            out_dir = save_package(req.task, answer, stats)
+            _histories[session_id] = stats["history"]
+
+            # Для SSE отдаём stats без history
+            stats_for_client = {k: v for k, v in stats.items() if k != "history"}
+
+            out_dir = save_package(req.task, answer, stats, session_id)
             asyncio.run_coroutine_threadsafe(
-                queue.put({"type": "done", "answer": answer, "stats": stats,
-                           "outbox": str(out_dir)}), loop
+                queue.put({"type": "done", "answer": answer,
+                           "stats": stats_for_client, "outbox": str(out_dir)}),
+                loop,
             )
         except Exception as exc:
             asyncio.run_coroutine_threadsafe(
@@ -100,6 +107,11 @@ async def confirm(req: ConfirmRequest):
     if queue is None:
         return {"ok": False, "error": "session not found"}
     await queue.put(req.approved)
+    return {"ok": True}
+
+@app.post("/reset")
+async def reset(req: ConfirmRequest):   # переиспользуем модель с session_id
+    _histories.pop(req.session_id, None)
     return {"ok": True}
 
 

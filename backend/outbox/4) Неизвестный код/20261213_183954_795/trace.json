@@ -1,0 +1,28 @@
+{
+  "task": "Разберись по PUMP-99 и оформи заявку.",
+  "answer": "Указанный Вами код оборудования PUMP-99 не найден в системе учета. Пожалуйста, уточните правильный код оборудования.",
+  "stats": {
+    "steps": 2,
+    "tools": [
+      "get_equipment_status"
+    ],
+    "confirmations": 0,
+    "tokens": 163,
+    "stop": "ответ"
+  },
+  "calls": [
+    {
+      "step": 1,
+      "name": "get_equipment_status",
+      "args": {
+        "equipment_id": "PUMP-99"
+      },
+      "result": {
+        "ok": false,
+        "error": "Оборудование PUMP-99 не найдено"
+      },
+      "confirmed": null
+    }
+  ],
+  "saved_at": "2026-12-13T18:39:54"
+}

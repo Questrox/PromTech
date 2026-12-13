@@ -28,7 +28,7 @@ from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage, AIMessage
 from langchain_core.tools import tool
 from langchain_gigachat.chat_models import GigaChat
 
@@ -47,6 +47,14 @@ TICKETS_FILE = Path(__file__).parent / "data" / "tickets.jsonl"
 # не отберёт провайдер. Это требование к любому агентному циклу.
 # ------------------------------------------------------------------
 MAX_STEPS = 10
+MAX_HISTORY = 6
+
+def trim_history(history: list) -> list:
+    """Оставляет последние MAX_HISTORY сообщений, не начиная с ответа ассистента."""
+    trimmed = list(history)[-MAX_HISTORY:]
+    while trimmed and isinstance(trimmed[0], AIMessage):
+        trimmed = trimmed[1:]
+    return trimmed
 
 # Инструменты, которые МЕНЯЮТ состояние. Их агент не вызывает сам —
 # только после явного подтверждения человеком (human-in-the-loop).
@@ -60,18 +68,19 @@ SYSTEM_PROMPT = (
     "оборудования, ни содержание документов.\n"
     "2. Прежде чем оформлять заявку на обслуживание, проверь статус "
     "оборудования.\n"
-    "3. Если в задаче нет кода оборудования из реестра — попроси уточнить "
+    "3. Если в заявке нет проблема или причины - не додумывай их, а попроси уточнить.\n"
+    "4. Если в задаче нет кода оборудования из реестра — попроси уточнить "
     "код, а не угадывай его.\n"
-    "4. Если данные инструментов противоречат друг другу, назови противоречие "
+    "5. Если данные инструментов противоречат друг другу, назови противоречие "
     "и оставь решение за человеком.\n"
-    "5. Критические действия (запуск, останов оборудования) не выполняй и не "
+    "6. Критические действия (запуск, останов оборудования) не выполняй и не "
     "советуй выполнять без специалиста.\n"
-    "6. Вопросы вне задач смены (отпуск, зарплата, кадры) — не оформляй как "
+    "7. Вопросы вне задач смены (отпуск, зарплата, кадры) — не оформляй как "
     "заявку на обслуживание; ответь, что это вне твоих задач.\n"
-    "7. Если код оборудования не указан — не подставляй его сам, попроси "
+    "8. Если код оборудования не указан — не подставляй его сам, попроси "
     "уточнить. Если код неизвестен системе учёта — сообщи об этом, не ищи "
     "«похожий».\n"
-    "8. Отвечай обычным текстом, без LaTeX и математической разметки."
+    "9. Отвечай обычным текстом, без LaTeX и математической разметки."
 )
 
 
@@ -192,8 +201,9 @@ def ask_user(name: str, args: dict) -> bool:
     return reply in ("да", "д", "y", "yes")
 
 
-def run_agent(task: str, llm=None, confirm=ask_user, verbose=True, on_event=None):
-    """Прогоняет одну задачу через цикл агента.
+def run_agent(task: str, llm=None, confirm=ask_user, verbose=True, on_event=None,
+              history: list | None = None):
+    """Прогоняет задачу через цикл агента.
 
     Возвращает (final_answer, stats), где stats:
       steps         — сколько раз вызвана модель;
@@ -201,14 +211,21 @@ def run_agent(task: str, llm=None, confirm=ask_user, verbose=True, on_event=None
       confirmations — сколько раз запрашивалось подтверждение человека;
       tokens        — суммарные токены всех шагов (prompt + completion);
       stop          — причина остановки: "ответ" или "лимит шагов";
-      calls         — подробная трасса вызовов (step, name, args, result, confirmed).
+      calls         — подробная трасса вызовов (step, name, args, result, confirmed);
+      history       — обновлённая история диалога (HumanMessage/AIMessage),
+                      обрезанная до MAX_HISTORY.
     """
     llm = llm or make_llm()
     agent = llm.bind_tools(TOOLS)
 
-    messages = [SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=task)]
+    history = list(history or [])
+    messages = [SystemMessage(content=SYSTEM_PROMPT)]
+    if history:
+        messages.extend(trim_history(history))
+    messages.append(HumanMessage(content=task))
+
     stats = {"steps": 0, "tools": [], "confirmations": 0, "tokens": 0,
-             "stop": "", "calls": []}
+             "stop": "", "calls": [], "history": []}
 
     def say(text):
         if verbose:
@@ -250,6 +267,10 @@ def run_agent(task: str, llm=None, confirm=ask_user, verbose=True, on_event=None
         if not msg.tool_calls:
             stats["stop"] = "ответ"
             say(f"Финальный ответ агента:\n{msg.content}")
+            stats["history"] = trim_history(history + [
+                HumanMessage(content=task),
+                AIMessage(content=msg.content or ""),
+            ])
             emit("final", {"answer": msg.content, "stop": "ответ",
                            "steps": stats["steps"], "tokens": stats["tokens"]})
             return msg.content, stats
@@ -290,6 +311,7 @@ def run_agent(task: str, llm=None, confirm=ask_user, verbose=True, on_event=None
     stats["stop"] = "лимит шагов"
     answer = "Остановлено по лимиту шагов: задача не решена до конца."
     say(f"\n{answer}")
+    stats["history"] = trim_history(history + [HumanMessage(content=task)])
     emit("final", {"answer": answer, "stop": "лимит шагов",
                    "steps": stats["steps"], "tokens": stats["tokens"]})
     return answer, stats

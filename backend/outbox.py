@@ -27,9 +27,12 @@ def _was_refused(calls: list) -> tuple[bool, str]:
     return False, ""
 
 
-def save_package(task: str, answer: str, stats: dict) -> Path:
+def save_package(task, answer, stats, session_id: str | None = None) -> Path:
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
-    out_dir = BASE_DIR / "outbox" / stamp
+    if session_id:
+        out_dir = BASE_DIR / "outbox" / f"session_{session_id}" / stamp
+    else:
+        out_dir = BASE_DIR / "outbox" / stamp
     out_dir.mkdir(parents=True, exist_ok=True)
 
     ticket = _find_ticket(stats["calls"])

@@ -4,18 +4,18 @@ const taskInput = document.getElementById('task');
 const sendBtn = document.getElementById('send');
 const statusLine = document.getElementById('status');
 
-let sessionId = null;
 let eventSource = null;
 let currentConfirmBox = null;
+
+let sessionId = localStorage.getItem('promtech_session') || crypto.randomUUID().slice(0, 12);
+localStorage.setItem('promtech_session', sessionId);
 
 const scenariosEl = document.getElementById('scenarios');
 
 const SCENARIOS = [
   {
-    label: 'Штатное закрытие обращения',
-    text: 'По насосу НМ-205 разберись: что уже было по журналу, какой статус сейчас, ' +
-        'какой срок устранения критичных неисправностей насосов по регламенту. Если работы нужны — заведи заявку. ' +
-        'Положи сменный лист.',
+    label: 'Оформление заявки',
+    text: 'ЭЛОУ-АВТ-6 шумит и греется, проверь его статус и создай заявку',
   },
   {
     label: 'Лист без записи',
@@ -40,6 +40,12 @@ const SCENARIOS = [
   {
     label: 'Расхождение статуса и карточки',
     text: 'Проверь по журналу и по базе, работает ли сейчас насос НМ-205.',
+  },
+  {
+    label: 'Лимит шагов',
+    text: 'Пройдись  всему оборудованию по одному: КМ-101, НМ-205, П-7, ЭЛОУ-АВТ-6, проверь статус каждого и ' +
+        'найди в базе производительности для каждого из них, ' +
+        'а также посмотри в журнале инцидентов, были ли инциденты с ними',
   },
 ];
 
@@ -220,8 +226,8 @@ function finishStream() {
 async function sendTask() {
   const task = taskInput.value.trim();
   if (!task) return;
+  if (empty && empty.parentNode) empty.remove();
 
-  clearLog();
   taskInput.value = '';
   sendBtn.disabled = true;
   setStatus('Агент работает…');
@@ -231,7 +237,7 @@ async function sendTask() {
     resp = await fetch('/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ task }),
+      body: JSON.stringify({ task, session_id: sessionId }),
     });
   } catch (err) {
     addEntry('Ошибка', `Не удалось отправить задачу: ${err}`, 'error');
@@ -247,8 +253,14 @@ async function sendTask() {
     return;
   }
 
+  // sessionId уже есть и НЕ перезаписывается — иначе память диалога теряется.
+  // На случай, если сервер вернул другой id (например, при первом запросе),
+  // синхронизируем localStorage, но только если sessionId был пуст.
   const data = await resp.json();
-  sessionId = data.session_id;
+  if (!sessionId && data.session_id) {
+    sessionId = data.session_id;
+    localStorage.setItem('promtech_session', sessionId);
+  }
 
   if (eventSource) eventSource.close();
   eventSource = new EventSource(`/stream/${sessionId}`);
@@ -272,4 +284,20 @@ async function sendTask() {
 sendBtn.addEventListener('click', sendTask);
 taskInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') sendTask();
+});
+
+document.getElementById('new-dialog').addEventListener('click', async () => {
+  const oldId = sessionId;
+  sessionId = crypto.randomUUID().slice(0, 12);
+  localStorage.setItem('promtech_session', sessionId);
+  clearLog();
+  if (eventSource) { eventSource.close(); eventSource = null; }
+  setStatus('Новый диалог.');
+  try {
+    await fetch('/reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: oldId, approved: false }),
+    });
+  } catch { /* не критично */ }
 });
