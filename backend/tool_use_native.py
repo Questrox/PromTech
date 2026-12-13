@@ -192,7 +192,7 @@ def ask_user(name: str, args: dict) -> bool:
     return reply in ("да", "д", "y", "yes")
 
 
-def run_agent(task: str, llm=None, confirm=ask_user, verbose=True):
+def run_agent(task: str, llm=None, confirm=ask_user, verbose=True, on_event=None):
     """Прогоняет одну задачу через цикл агента.
 
     Возвращает (final_answer, stats), где stats:
@@ -200,20 +200,31 @@ def run_agent(task: str, llm=None, confirm=ask_user, verbose=True):
       tools         — имена вызванных инструментов по порядку;
       confirmations — сколько раз запрашивалось подтверждение человека;
       tokens        — суммарные токены всех шагов (prompt + completion);
-      stop          — причина остановки: "ответ" или "лимит шагов".
+      stop          — причина остановки: "ответ" или "лимит шагов";
+      calls         — подробная трасса вызовов (step, name, args, result, confirmed).
     """
     llm = llm or make_llm()
     agent = llm.bind_tools(TOOLS)
 
     messages = [SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=task)]
-    stats = {"steps": 0, "tools": [], "confirmations": 0, "tokens": 0, "stop": "", "calls": []}
+    stats = {"steps": 0, "tools": [], "confirmations": 0, "tokens": 0,
+             "stop": "", "calls": []}
 
     def say(text):
         if verbose:
             print(text)
 
+    def emit(kind: str, payload: dict):
+        if on_event:
+            try:
+                on_event(kind, payload)
+            except Exception as exc:
+                # событие не должно ронять агента
+                say(f"  [on_event error] {exc}")
+
     say("=" * 70)
     say(f"Задача агенту: {task}")
+    emit("task", {"task": task})
 
     for step in range(1, MAX_STEPS + 1):
         msg = agent.invoke(messages)
@@ -226,20 +237,21 @@ def run_agent(task: str, llm=None, confirm=ask_user, verbose=True):
         if msg.content:
             say(f"  Мысль      : {msg.content}")
 
-        # --------------------------------------------------------------
-        # TODO 4. Условие остановки.
-        #
-        # Если модель НЕ запросила ни одного инструмента (msg.tool_calls
-        # пуст) — её текст и есть финальный ответ. В этом случае:
-        #   * stats["stop"] = "ответ"
-        #   * напечатай ответ:  say(f"\nФинальный ответ агента:\n{msg.content}")
-        #   * верни msg.content, stats
-        # Без этого условия агент будет звать модель до самого лимита,
-        # даже когда ответ давно готов, — проверь это на прогоне.
-        # --------------------------------------------------------------
+        emit("step", {
+            "step": step,
+            "thought": msg.content or "",
+            "tool_calls": [
+                {"name": c["name"], "args": c["args"]} for c in (msg.tool_calls or [])
+            ],
+            "tokens_total": stats["tokens"],
+        })
+
+        # Условие остановки: модель не запросила инструментов — ее текст финальный
         if not msg.tool_calls:
             stats["stop"] = "ответ"
             say(f"Финальный ответ агента:\n{msg.content}")
+            emit("final", {"answer": msg.content, "stop": "ответ",
+                           "steps": stats["steps"], "tokens": stats["tokens"]})
             return msg.content, stats
 
         messages.append(msg)
@@ -249,6 +261,9 @@ def run_agent(task: str, llm=None, confirm=ask_user, verbose=True):
 
             if name in WRITE_TOOLS:
                 stats["confirmations"] += 1
+                # Сначала сообщаем фронтенду, что нужно подтверждение
+                emit("confirm_request", {"name": name, "args": args,
+                                         "step": step})
                 confirmed = confirm(name, args)
                 if confirmed:
                     result = execute_tool(name, args)
@@ -260,13 +275,23 @@ def run_agent(task: str, llm=None, confirm=ask_user, verbose=True):
                 result = execute_tool(name, args)
 
             stats["tools"].append(name)
-            stats["calls"].append({"step": step, "name": name, "args": args, "result": result, "confirmed": confirmed})
+            stats["calls"].append({
+                "step": step, "name": name, "args": args,
+                "result": result, "confirmed": confirmed,
+            })
             say(f"  Наблюдение : {json.dumps(result, ensure_ascii=False)[:200]}")
-            messages.append(ToolMessage(content=json.dumps(result, ensure_ascii=False), tool_call_id=call["id"]))
+            emit("tool_result", {"name": name, "args": args, "result": result,
+                                 "confirmed": confirmed, "step": step})
+            messages.append(ToolMessage(
+                content=json.dumps(result, ensure_ascii=False),
+                tool_call_id=call["id"],
+            ))
 
     stats["stop"] = "лимит шагов"
     answer = "Остановлено по лимиту шагов: задача не решена до конца."
     say(f"\n{answer}")
+    emit("final", {"answer": answer, "stop": "лимит шагов",
+                   "steps": stats["steps"], "tokens": stats["tokens"]})
     return answer, stats
 
 

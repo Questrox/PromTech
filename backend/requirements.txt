@@ -10,3 +10,5 @@ python-dotenv==1.0.1
 mcp==2.0.0
 langchain-core==1.5.3
 langchain-gigachat==0.5.1
+fastapi==0.116.2
+uvicorn[standard]==0.32.1

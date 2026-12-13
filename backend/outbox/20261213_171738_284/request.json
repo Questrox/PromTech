@@ -1,0 +1,10 @@
+{
+  "ticket_id": "REQ-20261213-fe6820",
+  "equipment_id": "НМ-205",
+  "problem": "Жалобы смены на шум насоса",
+  "priority": "medium",
+  "reason": "показания датчиков не указаны, жалоба смены",
+  "role": "engineer",
+  "status": "created",
+  "created_at": "2026-12-13T14:17:36.269508+00:00"
+}
